@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Numeric Bloom</title>
+    
+    <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.8/dist/web/variable/pretendardvariable.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --primary-bg: #f8f9fa;
+            --text-main: #111111;
+            --text-sub: #888888;
+            --ui-height: 260px; 
+        }
+
+        * { box-sizing: border-box; user-select: none; }
+
+        body {
+            margin: 0; padding: 0; width: 100vw; height: 100vh;
+            overflow: hidden; background-color: var(--primary-bg);
+            font-family: 'Pretendard Variable', Pretendard, sans-serif;
+        }
+
+        #main-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+
+        #header { position: absolute; top: 30px; left: 40px; z-index: 10; pointer-events: none; width: 350px; height: 100px; }
+        #header h1 { margin: 0; font-weight: 700; font-size: 28px; color: var(--text-main); letter-spacing: -0.5px; }
+        #header p { margin: 5px 0 0 0; font-weight: 500; font-size: 14px; color: var(--text-sub); }
+
+        #finger-cursor {
+            position: absolute; width: 24px; height: 24px;
+            background-color: rgba(136, 136, 136, 0.4);
+            border: 2px solid #888888; border-radius: 50%;
+            transform: translate(-50%, -50%); pointer-events: none;
+            z-index: 9999; transition: transform 0.05s, background-color 0.1s, border-color 0.1s;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+        }
+        #finger-cursor.poking {
+            transform: translate(-50%, -50%) scale(0.5);
+            background-color: #ff4757; 
+            border-color: #ff4757;
+            box-shadow: 0 0 25px rgba(255, 71, 87, 0.9);
+        }
+
+        #camera-container {
+            position: fixed; bottom: 200px; left: 50%; transform: translateX(-50%); 
+            width: 200px; height: 150px; border-radius: 12px; overflow: hidden; 
+            box-shadow: 0 10px 30px rgba(0,0,0,0.15); border: 3px solid #e9ecef; 
+            z-index: 99999; background-color: #111111;
+        }
+        .input_video { display: none; }
+        .output_canvas { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+
+        #bottom-panel {
+            position: absolute; bottom: 0; left: 0; width: 100%; height: var(--ui-height);
+            background: linear-gradient(to top, rgba(248,249,250,1) 60%, rgba(248,249,250,0));
+            z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 35px;
+        }
+
+        #album-board {
+            display: flex; align-items: center; gap: 15px; width: 80%; max-width: 700px; height: 90px;
+            background-color: #e9ecef; border-radius: 16px; overflow-x: auto; padding: 10px 20px; margin-bottom: 20px; scroll-behavior: smooth; position: relative; 
+        }
+        #album-board::-webkit-scrollbar { height: 6px; }
+        #album-board::-webkit-scrollbar-thumb { background: #adb5bd; border-radius: 3px; }
+
+        #album-placeholder { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #999; font-weight: 600; font-size: 15px; pointer-events: none; white-space: nowrap; }
+
+        .album-item { width: 70px; height: 70px; flex-shrink: 0; background-color: transparent; border-radius: 8px; cursor: pointer; background-size: contain; background-position: center; background-repeat: no-repeat; transition: transform 0.2s; z-index: 2; }
+        .album-item:hover { transform: scale(1.1); }
+
+        #controls {
+            display: flex; align-items: center; justify-content: center; gap: 15px; z-index: 101;
+            background-color: white; padding: 12px 30px; border-radius: 40px; box-shadow: 0 6px 25px rgba(0,0,0,0.1);
+        }
+
+        .btn {
+            display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+            border: none; background-color: transparent; color: var(--text-main); cursor: pointer; transition: all 0.2s; padding: 5px 10px;
+        }
+        .btn:hover { transform: translateY(-3px); color: #000; }
+        .btn:active { transform: translateY(0); }
+        .btn i { font-size: 22px; }
+        .btn span {
+            font-family: 'Pretendard Variable', Pretendard, sans-serif; font-weight: 700;
+            font-size: 11px; white-space: nowrap; letter-spacing: -0.3px; text-transform: uppercase;
+        }
+
+        #album-viewer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(248, 249, 250, 0.98); z-index: 999999; display: none; align-items: center; justify-content: center; cursor: pointer; }
+        #album-viewer img { max-width: 90%; max-height: 90%; filter: drop-shadow(0 10px 30px rgba(0,0,0,0.1)); }
+        
+        #loading { position: absolute; top:0; left:0; width:100%; height:100%; background: white; z-index: 9999999; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: bold; font-size: 20px; color: #555; text-align: center; line-height: 1.5; }
+    </style>
+</head>
+<body>
+
+    <div id="loading">
+        <i class="fas fa-spinner fa-spin" style="font-size: 40px; margin-bottom: 20px;"></i>
+        손 트래킹 엔진 로딩 중...<br>
+        <span style="font-size: 16px; color: #1e90ff; margin-top: 15px; display: block; font-weight: normal;">
+            💡 검지로 커서를 움직이고, <b>화면을 향해 가볍게 '콕' 찔러</b> 버튼을 남겨보세요!
+        </span>
+    </div>
+
+    <div id="header">
+        <h1>Numeric Bloom</h1>
+        <p>Numbers ripple through visual space.</p>
+    </div>
+
+    <canvas id="main-canvas"></canvas>
+    
+    <div id="finger-cursor"></div>
+
+    <div id="camera-container">
+        <video class="input_video"></video>
+        <canvas class="output_canvas" width="320" height="240"></canvas>
+    </div>
+
+    <div id="bottom-panel">
+        <div id="album-board">
+            <span id="album-placeholder">Save your graphics here</span>
+        </div>
+        
+        <div id="controls">
+            <button class="btn" id="btn-create">
+                <i class="fas fa-magic"></i><span>Generate</span>
+            </button>
+            <button class="btn" id="btn-save">
+                <i class="fas fa-floppy-disk"></i><span>Save</span>
+            </button>
+            <button class="btn" id="btn-export">
+                <i class="fas fa-download"></i><span>Download</span>
+            </button>
+            <button class="btn" id="btn-reset">
+                <i class="fas fa-rotate-right"></i><span>Reset</span>
+            </button>
+        </div>
+    </div>
+
+    <div id="album-viewer">
+        <img id="viewer-img" src="" alt="Saved Graphic">
+    </div>
+
+    <script>
+        const canvas = document.getElementById('main-canvas');
+        const ctx = canvas.getContext('2d');
+        const offCanvas = document.createElement('canvas');
+        const offCtx = offCanvas.getContext('2d', { willReadFrequently: true }); 
+        
+        const uiHeight = 260;
+        const headerW = 350;
+        const headerH = 120;
+        
+        let width, height;
+        let points = [];           
+        let isGenerating = false;
+        let bloomProgress = 0;
+        let animationFrameId;
+        let connectionTypes = []; 
+
+        function resize() {
+            width = window.innerWidth; height = window.innerHeight;
+            canvas.width = width; canvas.height = height;
+            offCanvas.width = width; offCanvas.height = height;
+            drawScene();
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // ==========================================
+        // MediaPipe 핸드 트래킹 및 콕 찌르기(Poke) 감지
+        // ==========================================
+        const videoElement = document.querySelector('.input_video');
+        const canvasElement = document.querySelector('.output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const cursor = document.getElementById('finger-cursor');
+
+        let pointerX = window.innerWidth / 2;
+        let pointerY = window.innerHeight / 2;
+        let isPoking = false;
+        let lastClickTime = 0;
+        let smoothedZ = 0;
+
+        window.addEventListener('mousedown', (e) => {
+            pointerX = e.clientX; pointerY = e.clientY;
+            triggerPointAction(pointerX, pointerY);
+        });
+
+        function triggerPointAction(x, y) {
+            if (isGenerating) return; 
+            if (y > height - uiHeight) return; 
+            if (x < headerW + 20 && y < headerH + 20) return; 
+            
+            points.push({ x: x, y: y });
+            drawScene();
+        }
+
+        function onResults(results) {
+            document.getElementById('loading').style.display = 'none';
+
+            canvasCtx.save();
+            canvasCtx.fillStyle = '#111111';
+            canvasCtx.fillRect(0, 0, canvasElement.width, canvasElement.height);
+            
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#555555', lineWidth: 2});
+                drawLandmarks(canvasCtx, landmarks, {color: '#00ff9d', lineWidth: 1, radius: 3});
+
+                const indexTip = landmarks[8]; 
+
+                let targetX = (1 - indexTip.x) * width;
+                let targetY = indexTip.y * height;
+                targetX = Math.max(20, Math.min(width - 20, targetX));
+                targetY = Math.max(20, Math.min(height - 20, targetY));
+
+                pointerX += (targetX - pointerX) * 0.4;
+                pointerY += (targetY - pointerY) * 0.4;
+                cursor.style.left = `${pointerX}px`;
+                cursor.style.top = `${pointerY}px`;
+
+                let rawZ = indexTip.z; 
+                smoothedZ += (rawZ - smoothedZ) * 0.6; 
+                
+                const POKE_THRESHOLD = -0.06;    
+                const RELEASE_THRESHOLD = -0.035; 
+
+                if (smoothedZ < POKE_THRESHOLD) {
+                    if (!isPoking) {
+                        isPoking = true;
+                        cursor.classList.add('poking'); 
+                        
+                        let now = Date.now();
+                        if (now - lastClickTime > 150) {
+                            triggerPointAction(pointerX, pointerY);
+                            lastClickTime = now;
+                        }
+                    }
+                } else if (smoothedZ > RELEASE_THRESHOLD) {
+                    if (isPoking) {
+                        isPoking = false;
+                        cursor.classList.remove('poking'); 
+                    }
+                }
+            }
+            canvasCtx.restore();
+        }
+
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+        hands.setOptions({
+            maxNumHands: 1,         
+            modelComplexity: 1,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.6
+        });
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({image: videoElement}); },
+            width: 320, height: 240
+        });
+        camera.start();
+
+        // ==========================================
+        // 그래픽 렌더링 로직
+        // ==========================================
+        function getHybridSpline(pts, types) {
+            let res = [];
+            for (let i = 0; i < pts.length - 1; i++) {
+                let p1 = pts[i];
+                let p2 = pts[i + 1];
+                let segmentType = types[i] || 0; 
+
+                if (segmentType === 0) {
+                    let p0 = pts[i === 0 ? 0 : i - 1];
+                    let p3 = pts[i + 2 >= pts.length ? pts.length - 1 : i + 2];
+                    for (let t = 0; t < 1; t += 0.01) {
+                        let t2 = t * t; let t3 = t2 * t;
+                        let x = 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
+                        let y = 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3);
+                        res.push({x, y, type: 0});
+                    }
+                } else {
+                    let dx = p2.x - p1.x;
+                    let dy = p2.y - p1.y;
+                    let len = Math.sqrt(dx*dx + dy*dy);
+                    let perpX = -dy / (len || 1);
+                    let perpY = dx / (len || 1);
+
+                    for (let t = 0; t < 1; t += 0.01) {
+                        let x = p1.x + dx * t;
+                        let y = p1.y + dy * t;
+                        let noise = Math.sin(t * Math.PI * 8) * 15; 
+                        x += perpX * noise;
+                        y += perpY * noise;
+                        res.push({x, y, type: 1});
+                    }
+                }
+            }
+            if(pts.length > 0) res.push({...pts[pts.length-1], type: 0});
+            return res;
+        }
+
+        function drawOrganicBlob(targetCtx, pts, progress, color) {
+            if (pts.length < 2) return;
+            let curvePts = getHybridSpline(pts, connectionTypes);
+            let drawLimit = Math.max(1, Math.floor(curvePts.length * progress));
+
+            offCtx.clearRect(0, 0, width, height);
+            offCtx.fillStyle = color || '#ADD8E6'; 
+            
+            for (let i = 0; i < drawLimit; i++) {
+                let radius;
+                if (curvePts[i].type === 1) {
+                    // [수정] 지그재그: 얇으면서도 굵기가 불규칙하게 변하도록 처리 (2px ~ 8px 변동)
+                    // 곱하는 값을 높여(0.2) 굵기 변화 주기를 짧고 역동적으로 만듦
+                    radius = 5 + Math.sin(i * 0.2) * 3;
+                } else {
+                    // 곡선: 두껍고 유기적인 덩어리 (35px ~ 65px 변동)
+                    radius = 35 + Math.sin(i * 0.04) * 30;
+                }
+                offCtx.beginPath(); offCtx.arc(curvePts[i].x, curvePts[i].y, radius, 0, Math.PI * 2); offCtx.fill();
+            }
+            targetCtx.save();
+            targetCtx.globalAlpha = color ? 1.0 : 0.6; 
+            targetCtx.drawImage(offCanvas, 0, 0);
+            targetCtx.restore();
+        }
+
+        function drawNumberNodes(context, pts) {
+            context.font = 'bold 16px Pretendard'; context.textAlign = 'center'; context.textBaseline = 'middle';
+            pts.forEach((p, index) => {
+                context.beginPath(); context.arc(p.x, p.y, 18, 0, Math.PI * 2);
+                context.lineWidth = 2; context.strokeStyle = '#111111'; context.stroke();
+                context.fillStyle = '#111111'; context.fillText(index + 1, p.x, p.y + 1);
+            });
+        }
+
+        function drawScene() {
+            ctx.clearRect(0, 0, width, height);
+            if (points.length === 0) return;
+            
+            if (isGenerating || bloomProgress === 1) { 
+                drawOrganicBlob(ctx, points, bloomProgress, null); 
+            }
+            drawNumberNodes(ctx, points);
+        }
+
+        document.getElementById('btn-create').addEventListener('click', () => {
+            if (points.length < 2) return;
+            isGenerating = true; bloomProgress = 0;
+
+            connectionTypes = [];
+            for(let i=0; i<points.length - 1; i++) {
+                let dist = Math.hypot(points[i+1].x - points[i].x, points[i+1].y - points[i].y);
+                
+                // 거리가 짧을 때(150px 미만)만 40% 확률로 지그재그(1) 적용
+                if (dist < 150 && Math.random() < 0.4) {
+                    connectionTypes.push(1);
+                } else {
+                    connectionTypes.push(0); 
+                }
+            }
+            
+            cancelAnimationFrame(animationFrameId);
+            
+            function animate() {
+                bloomProgress += 0.01;
+                if (bloomProgress > 1) { bloomProgress = 1; drawScene(); return; }
+                drawScene(); animationFrameId = requestAnimationFrame(animate);
+            }
+            animate();
+        });
+
+        // ==========================================
+        // 벡터 데이터(SVG) 생성 로직
+        // ==========================================
+        function generateSVGData(color) {
+            if (points.length < 2) return null;
+            let curvePts = getHybridSpline(points, connectionTypes);
+
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            let circlesXML = "";
+            
+            for (let i = 0; i < curvePts.length; i++) {
+                let radius;
+                if (curvePts[i].type === 1) {
+                    // [수정] SVG 렌더링 시에도 동일한 얇고 역동적인 두께 적용
+                    radius = 5 + Math.sin(i * 0.2) * 3; 
+                } else {
+                    radius = 35 + Math.sin(i * 0.04) * 30; 
+                }
+
+                let x = curvePts[i].x;
+                let y = curvePts[i].y;
+
+                minX = Math.min(minX, x - radius);
+                minY = Math.min(minY, y - radius);
+                maxX = Math.max(maxX, x + radius);
+                maxY = Math.max(maxY, y + radius);
+
+                circlesXML += `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${radius.toFixed(2)}" />`;
+            }
+
+            let padding = 20;
+            let vBoxMinX = minX - padding;
+            let vBoxMinY = minY - padding;
+            let vBoxWidth = (maxX - minX) + padding * 2;
+            let vBoxHeight = (maxY - minY) + padding * 2;
+
+            let svgString = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vBoxMinX} ${vBoxMinY} ${vBoxWidth} ${vBoxHeight}"><g fill="${color}">${circlesXML}</g></svg>`;
+
+            return svgString;
+        }
+
+        document.getElementById('btn-save').addEventListener('click', () => {
+            if (points.length < 2 || bloomProgress !== 1) return;
+            const placeholder = document.getElementById('album-placeholder');
+            if (placeholder) placeholder.style.display = 'none';
+            
+            const svgString = generateSVGData('#9C9C9C');
+            const dataURL = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgString);
+            
+            const board = document.getElementById('album-board');
+            const item = document.createElement('div');
+            item.className = 'album-item';
+            item.style.backgroundImage = `url("${dataURL}")`;
+            
+            item.style.backgroundSize = 'contain';
+            item.style.backgroundPosition = 'center';
+            item.style.backgroundRepeat = 'no-repeat';
+
+            item.addEventListener('click', () => { 
+                document.getElementById('viewer-img').src = dataURL; 
+                document.getElementById('album-viewer').style.display = 'flex'; 
+            });
+            board.appendChild(item);
+            setTimeout(() => { board.scrollTo({ left: board.scrollWidth, behavior: 'smooth' }); }, 100);
+        });
+
+        document.getElementById('btn-export').addEventListener('click', () => {
+            if (points.length < 2 || bloomProgress !== 1) return;
+            
+            const svgString = generateSVGData('#9C9C9C');
+            const blob = new Blob([svgString], {type: "image/svg+xml;charset=utf-8"});
+            const url = URL.createObjectURL(blob);
+
+            const a = document.createElement('a'); 
+            a.href = url; 
+            a.download = `Numeric_Bloom_${Date.now()}.svg`;
+            a.click();
+            URL.revokeObjectURL(url);
+        });
+
+        document.getElementById('btn-reset').addEventListener('click', () => {
+            points = []; connectionTypes = []; isGenerating = false; bloomProgress = 0; drawScene();
+        });
+
+        document.getElementById('album-viewer').addEventListener('click', function() { this.style.display = 'none'; });
+    </script>
+</body>
+</html>
